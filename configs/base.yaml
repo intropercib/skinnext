@@ -1,0 +1,136 @@
+seed: 42
+
+# relative to root; root null = project directory
+paths:
+  root: null
+  raw_dir: data/raw
+  metadata_csv: data/raw/HAM10000_metadata.csv
+  cache_dir: data/cache
+  splits_dir: data/splits
+  runs_dir: runs
+  logs_dir: logs
+
+classes: [akiec, bcc, bkl, df, mel, nv, vasc]
+melanoma_class: mel
+malignant_classes: [mel, bcc, akiec]
+
+data:
+  img_hw: [288, 384]          # height, width
+  cache_scale: 1.17           # cached copy size relative to img_hw
+  use_cache: true
+  cache_quality: 95
+  expected_wh: [600, 450]     # original width, height
+  test_folds: 7               # one of these group folds is the test set
+  cv_folds: 5
+  split_seeds: {test: 42, cv: 1337}
+  min_per_class_val: 15
+  phash_hamming_max: 2        # max pHash bit distance for near duplicates
+  max_missing_fraction: 0.01
+
+model:
+  arch: tf_efficientnet_b3.ns_jft_in1k
+  pretrained: true
+  drop_rate: 0.3
+  drop_path: 0.2
+  pool: avg
+
+optim:
+  lr_backbone: 2.0e-4
+  lr_head: 1.0e-3
+  weight_decay: 0.02
+  betas: [0.9, 0.999]
+  clip_norm: 1.0
+
+sched:
+  warmup_epochs: 2
+  warmup_start_factor: 0.01
+  min_lr: 1.0e-6
+
+train:
+  epochs: 30
+  batch_size: 32
+  amp: true
+  channels_last: true
+  ema_decay: 0.998
+  num_workers: 4
+  folds: [0, 1]
+  seeds: [42]
+
+loss:
+  label_smoothing: 0.1
+  sampler: sqrt_frequency     # sqrt_frequency | none
+  sampling_q: 0.5             # sampling probability ~ count ** q
+
+aug:
+  d4: true
+  rrc_scale: [0.65, 1.0]
+  rrc_ratio: [1.2, 1.47]
+  color_jitter: [0.15, 0.15, 0.15, 0.02]   # brightness, contrast, saturation, hue
+  color_jitter_p: 0.7
+  cutmix: {p: 0.5, alpha: 1.0, off_last_epochs: 3}
+
+early_stop:
+  patience: 10
+  start_epoch: 12
+  nll_weight: 1.0e-3
+
+eval:
+  tta: true
+  batch_size: 64
+  ece_bins: 15
+  bootstrap: {n: 2000, seed: 0, metrics: [bal_acc, acc, macro_f1, mel_sens]}
+  periphery_area: 0.5         # fraction of the image masked
+  gradcam_max_images: 8
+  allow_retest: false
+
+gates:
+  bal_acc: 0.76
+  macro_auc: 0.95
+  mel_sens: 0.70
+  rare_recall: 0.70
+  rare_classes: [df, vasc]
+  ece_after_scaling: 0.04
+  fold_sd: 0.03
+  periphery_bal_acc: 0.30
+  histo_gap: 0.08
+
+posthoc:
+  temperature_bounds: [0.5, 5.0]
+  tau_grid: [0.0, 1.5, 16]             # start, stop, points
+  mel_offset_grid: [0.0, 1.5, 16]      # start, stop, points
+  operating_plot_points: 31
+  compare:
+    practical_gain: 0.01
+    mel_sens_loss: 0.02
+    ece_worse: 0.01
+  corner_check: {n_real: 24, corner_fraction: 0.2, margin: 0.25}
+
+tuning:
+  trials: 16
+  proxy_epochs: 15
+  fold: 0
+  sampler_seed: 0
+  pruner: {n_startup_trials: 4, n_warmup_steps: 5}
+  lr_backbone_range: [5.0e-5, 5.0e-4]
+  lr_ratio_choices: [3, 5, 10]         # lr_head = lr_backbone * ratio
+  weight_decay_range: [1.0e-3, 0.1]
+  cutmix_p_range: [0.2, 0.8]
+  label_smoothing_range: [0.0, 0.15]   # low == high pins the value
+  sampling_q_range: [0.3, 0.8]
+
+smoke:
+  n_images: 64
+  grid_images: 16
+  warmup_steps: 10
+  overfit_steps: 150
+  overfit_loss_margin: 0.15
+  init_loss_tol: 0.25
+  lr_range_steps: 300
+  lr_range_min: 1.0e-6
+  lr_range_max: 1.0e-2
+  sampler_batches: 200
+  sampler_tol: 0.03
+  amp_steps: 100
+  throughput_steps: 50
+  min_images_per_second: 80   # GPU only
+  max_peak_gb: 14             # GPU only

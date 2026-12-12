@@ -1,0 +1,13 @@
+streamlit>=1.40
+plotly
+torch
+timm
+albumentations
+opencv-python-headless
+numpy
+pandas
+matplotlib
+Pillow
+pyyaml
+scikit-learn
+scipy

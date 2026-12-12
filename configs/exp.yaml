@@ -1,0 +1,111 @@
+# One block per experiment: description, pipeline (smoke | cv | optuna), overrides to base.yaml.
+# Cross-validation experiments use folds 0 and 1.
+
+e0_smoke:
+  description: "Initial loss, sampler, overfit 64 images, LR-range test, AMP steps"
+  pipeline: smoke
+  overrides: {}
+
+e1_baseline:
+  description: "tf_efficientnet_b3, 288x384, q=0.5, CutMix p=0.5, 30 epochs"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+
+e1_seed43:
+  description: "E1 baseline with seed 43"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    seed: 43
+
+e4_sampling_q07:
+  description: "Sampling exponent q = 0.7"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    loss: {sampling_q: 0.7}
+
+e5_no_cutmix:
+  description: "Leave CutMix out"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    aug: {cutmix: {p: 0.0}}
+
+e5_strong_reg:
+  description: "WD 0.05, dropout 0.4, drop-path 0.3, RRC scale 0.5-1"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    optim: {weight_decay: 0.05}
+    model: {drop_rate: 0.4, drop_path: 0.3}
+    aug: {rrc_scale: [0.5, 1.0]}
+
+e2_res_384:
+  description: "Input 384x512"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    data: {img_hw: [384, 512]}
+
+e6_convnext_tiny:
+  description: "ConvNeXt-Tiny challenger"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    model: {arch: convnext_tiny.fb_in22k_ft_in1k}
+    optim: {lr_backbone: 1.0e-4, weight_decay: 0.05}
+
+e6_convnext_384:
+  description: "ConvNeXt-Tiny at 384x512"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    model: {arch: convnext_tiny.fb_in22k_ft_in1k}
+    optim: {lr_backbone: 1.0e-4, weight_decay: 0.05}
+    data: {img_hw: [384, 512]}
+
+e3_optuna:
+  description: "TPE search of LR, LR ratio, weight decay, CutMix p on ConvNeXt-Tiny 384x512"
+  pipeline: optuna
+  overrides:
+    model: {arch: convnext_tiny.fb_in22k_ft_in1k}
+    optim: {lr_backbone: 1.0e-4, weight_decay: 0.05}
+    data: {img_hw: [384, 512]}
+    tuning:
+      trials: 12
+      proxy_epochs: 12
+      fold: 0
+      pruner: {n_startup_trials: 4, n_warmup_steps: 6}
+      lr_backbone_range: [5.0e-5, 2.0e-4]
+      lr_ratio_choices: [5, 10, 20]
+      weight_decay_range: [2.0e-2, 1.0e-1]
+      cutmix_p_range: [0.3, 0.7]
+      label_smoothing_range: [0.1, 0.1]
+      sampling_q_range: [0.5, 0.5]
+
+e3_top1:
+  description: "Optuna rank 1: ConvNeXt-Tiny, 384x512, tuned LR, weight decay and CutMix"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1]}
+    model: {arch: convnext_tiny.fb_in22k_ft_in1k}
+    optim:
+      lr_backbone: 1.0989221011657008e-4
+      lr_head: 5.494610505828504e-4
+      weight_decay: 0.0206615095828336
+    aug: {cutmix: {p: 0.6330479382191752}}
+    loss:
+      label_smoothing: 0.1
+      sampling_q: 0.5
+    data: {img_hw: [384, 512]}
+
+e9_final:
+  description: "Final 5-fold training of the best configuration"
+  pipeline: cv
+  overrides:
+    train: {folds: [0, 1, 2, 3, 4], seeds: [42]}
+    model: {arch: convnext_tiny.fb_in22k_ft_in1k}
+    optim: {lr_backbone: 1.0e-4, weight_decay: 0.05}
+    data: {img_hw: [384, 512]}
