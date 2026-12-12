@@ -1,0 +1,909 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools,bm}
+\usepackage{graphicx}
+\usepackage{booktabs,array,multirow,tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric,backgrounds}
+\usepackage{algorithm2e}
+\usepackage[font=small,labelfont=bf,justification=justified,singlelinecheck=false]{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage[colorlinks=true,linkcolor=oiblue!70!black,citecolor=oiblue!70!black,urlcolor=oiblue!70!black]{hyperref}
+\usepackage{cleveref}
+\usepackage{float}
+\usepackage{placeins}
+\setlength{\parskip}{3pt}
+\setlist{nosep,leftmargin=1.4em}
+\renewcommand{\arraystretch}{1.12}
+\graphicspath{{figs/}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\itshape HAM10000 classification}
+\fancyfoot[C]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\headheight}{13pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small Page \thepage\ of \pageref{LastPage}}\renewcommand{\headrulewidth}{0pt}}
+\newcommand{\pngfig}[4][1.0]{\begin{figure}[H]\centering\includegraphics[width=#1\linewidth]{#2}\caption{#3}\label{#4}}
+% single-purpose figure with a structured explanation block
+\newcommand{\fig}[4][0.74]{\begin{figure}[H]\centering\includegraphics[width=#1\linewidth]{#2.pdf}\caption{#3}\label{#4}}
+\newcommand{\explain}[3]{\par\smallskip\begin{minipage}{\linewidth}\small\noindent\textbf{Purpose.} #1\par\noindent\textbf{How to read it.} #2\par\noindent\textbf{Finding.} #3\end{minipage}\end{figure}}
+
+\definecolor{oiblue}{HTML}{0072B2}
+\definecolor{oior}{HTML}{D55E00}
+\definecolor{oigreen}{HTML}{009E73}
+\definecolor{oisky}{HTML}{56B4E9}
+\definecolor{oiyel}{HTML}{E69F00}
+
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\1}{\mathbb{1}}
+\newcommand{\cls}[1]{\texttt{#1}}
+\newcommand{\BA}{\mathrm{BA}}
+\newcommand{\ECE}{\mathrm{ECE}}
+
+\title{\bfseries HAM10000 Skin-Lesion Classification\\
+with a Calibrated ConvNeXt Ensemble:\\ Controlled Experiments and Audits}
+\author{Bigyan Nepali}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We study seven-class dermatoscopic classification on HAM10000. Images are grouped by the connected components of a graph joining images of the same lesion and images whose perceptual hashes differ in at most $2$ bits; four groups with conflicting diagnoses ($42$ images) are removed, and a stratified group split yields a frozen test set ($n=1421$) and a development set ($n=8544$) used for five-fold cross-validation. Nine screening experiments (E1--E9) vary backbone, resolution, class-balanced sampling, CutMix and regularisation under a paired lesion-cluster bootstrap; E10 is the final five-fold run. Only the backbone is associated with a paired balanced-accuracy gain whose $95\,\%$ interval excludes zero (ConvNeXt-Tiny versus EfficientNet-B3 at equal resolution, E7: $+0.033$, $[0.007,0.059]$; with higher resolution as well, E8: $+0.038$, $[0.013,0.063]$); no effect was detected for resolution, sampling exponent or regularisation, and a Bayesian search adds a nominal $+0.007$ that is not statistically supported. The backbone comparison is a single pair that confounds pre-training and parameter count. After a descriptive post-hoc correction the best EfficientNet-B3 run reaches $0.816$ against $0.827$ for E8, a gap of about $0.011$ without paired intervals. The final five-fold model reaches an out-of-fold balanced accuracy of $0.807$ ($[0.782,0.829]$). Temperature scaling with prior-corrected logit adjustment ($T^\star=0.951$, $\tau^\star=0.2$) lowers the expected calibration error from $0.046$ to $0.032$ and raises melanoma sensitivity by $+0.019$ ($[0.011,0.027]$) without measurable change in balanced accuracy. As a secondary result, the frozen test set gives balanced accuracy $0.860$ ($[0.813,0.901]$), macro AUC $0.982$, melanoma sensitivity $0.828$ and ECE $0.032$ for the 5-model, 8-view ensemble; this test set was redrawn after development had begun (of its $1421$ images, $196$ were in an earlier test set and $1194$ in the earlier development set), and excluding the $196$ shared images changes balanced accuracy by $-0.006$. A periphery-only audit shows signal outside the lesion centre (balanced accuracy $0.302$ against $0.143$ chance; gate G6 fails: $0.3016$ versus $0.30$), and a blank-image Grad-CAM control shows that corner activations also arise without image content, which is a separate question from G6.
+\end{abstract}
+
+\noindent\textbf{Keywords:} skin lesion classification, HAM10000, grouped cross-validation, class imbalance, calibration, ConvNeXt, bootstrap, model audit.
+
+\begin{table}[H]
+\centering
+\caption{Summary of headline results. OOF: pooled out-of-fold predictions of the development set (primary estimate); test: frozen test set, single evaluation (secondary: the test set was redrawn after development had begun, see \Cref{sec:data}). ``pass'' refers to the point estimate.}
+\label{tab:summary}
+\small
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Quantity & OOF (E10) & Test & Gate\\
+\midrule
+Balanced accuracy $\BA$ & 0.807 [0.782, 0.829] & 0.860 [0.813, 0.901] & G1 $\ge0.76$ \ (pass)\\
+Melanoma sensitivity & 0.771$^{a}$ & 0.828 [0.743, 0.905] & G2 $\ge0.70$ \ (pass)\\
+Macro AUC & 0.962 & 0.982 [0.975, 0.988] & G2 $\ge0.95$ \ (pass)\\
+Min.\ recall of \cls{df}, \cls{vasc} & 0.708 [0.592, 0.824]$^{b}$ & 0.895 [0.667, 1.0]$^{c}$ & G3 $\ge0.70$ \ (pass, point est.)\\
+ECE after scaling & 0.032 & 0.032 [0.025, 0.053] & G4 $\le0.04$ \ (pass, point est.)\\
+Fold SD of $\BA$ & 0.020 & -- & G5 $\le0.03$ \ (pass)\\
+Periphery-only $\BA$ & -- & 0.3016 & G6 $\le0.30$ \ (\textbf{fail: 0.3016 vs 0.30})\\
+Histopathology gap & -- & 0.062 & G7 $\le0.08$ \ (pass)\\
+\bottomrule
+\multicolumn{4}{@{}l@{}}{\footnotesize $^{a}$ after the post-hoc correction $(T^\star,\tau^\star)=(0.951,0.2)$; $0.753$ before.}\\
+\multicolumn{4}{@{}l@{}}{\footnotesize $^{b}$ \cls{df} recall (the minimum), $95\,\%$ cluster-bootstrap interval, raw OOF predictions.\quad $^{c}$ \cls{df} recall ($n=19$).}
+\end{tabular}
+\end{table}
+
+\clearpage
+\tableofcontents
+\listoffigures
+\clearpage
+
+%====================================================================
+\section{Introduction and objectives}
+\label{sec:intro}
+Dermatoscopic image classification is a standard benchmark for medical image analysis \citep{esteva2017,codella2019isic,tschandl2020collab}. HAM10000 \citep{tschandl2018} is its most widely used public collection, but three properties make reported numbers fragile: (i) several images can depict the same lesion, so an image-level split can place the same lesion in training and evaluation data; (ii) the class distribution is extremely skewed (\cls{nv} is $58\times$ more frequent than \cls{df}), so accuracy is dominated by one class; (iii) the acquisition process leaves non-lesion cues (vignettes, rulers, frames) that a network can exploit \citep{bissoto2019bias,geirhos2020shortcut}.
+
+This report documents a complete, reproducible study addressing these issues. The objectives are:
+\begin{description}[leftmargin=2.3em,labelwidth=2em]
+\item[O1] Build a lesion-grouped split in which images of one lesion, and detected near-duplicates, stay on the same side of every evaluation boundary (\Cref{sec:data}).
+\item[O2] Quantify, with paired lesion-cluster bootstrap intervals, which training choices change balanced accuracy beyond run-to-run noise (\Cref{sec:design,sec:results-dev}).
+\item[O3] Produce a calibrated, class-balanced operating point whose parameters are selected on out-of-fold data only (\Cref{sec:posthoc,sec:results-post}).
+\item[O4] Evaluate once on a frozen test set and audit whether performance relies on image periphery rather than lesion content (\Cref{sec:results-test}).
+\end{description}
+Each objective is tied to numeric acceptance gates G1--G7 (\Cref{tab:gates}). Experiments are numbered E1--E10 in the order in which they build on one another (\Cref{tab:design}); \Cref{app:names} maps these identifiers to the run names used in the code repository.
+
+\begin{table}[H]
+\centering
+\caption{Acceptance gates. G1--G3 and G5 are evaluated on pooled out-of-fold (OOF) predictions; G4, G6, G7 are re-evaluated on the frozen test set. G6 is an \emph{upper} bound: a model that classifies from the periphery alone should not do well. All thresholds were fixed in the project plan before the first experiment was run and were not adjusted to results; they are design choices, in particular $0.30$ for G6 and $0.08$ for G7, and have no statistical derivation.}
+\label{tab:gates}
+\small
+\begin{tabular}{@{}llll@{}}
+\toprule
+Gate & Quantity & Condition & Rationale\\
+\midrule
+G1 & balanced accuracy $\BA$ & $\ge 0.76$ & class-balanced overall quality\\
+G2 & melanoma sensitivity; macro AUC & $\ge 0.70$; $\ge 0.95$ & clinically weighted class; ranking quality\\
+G3 & recall of \cls{df}, \cls{vasc} (minimum) & $\ge 0.70$ & rarest classes not sacrificed\\
+G4 & $\ECE$ after scaling & $\le 0.04$ & trustworthy probabilities\\
+G5 & SD of per-fold $\BA$ & $\le 0.03$ & stability across folds\\
+G6 & periphery-only $\BA$ & $\le 0.30$ & no reliance on image background\\
+G7 & $\BA_{\text{all}}-\BA_{\text{histo-only}}$ & $\le 0.08$ & robustness to label source\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Contributions.}
+(1) A graph-based grouping rule with a fixed, hash-verified test set. (2) A controlled ablation reported with paired cluster-bootstrap differences and an explicit noise floor. (3) A closed-form description of the post-hoc operating point (temperature $T$, prior correction $\tau$) and its constrained selection. (4) Two complementary audits (periphery-only evaluation and a blank-image Grad-CAM control).
+
+%====================================================================
+\section{Data and split protocol}
+\label{sec:data}
+\subsection{Dataset}
+HAM10000 contains $10{,}015$ dermatoscopic images of $7{,}470$ lesions in seven classes: actinic keratoses/intraepithelial carcinoma (\cls{akiec}), basal cell carcinoma (\cls{bcc}), benign keratosis (\cls{bkl}), dermatofibroma (\cls{df}), melanoma (\cls{mel}), melanocytic nevus (\cls{nv}) and vascular lesions (\cls{vasc}) \citep{tschandl2018}. Eight metadata rows have no image file in our copy and are dropped, leaving $N=10{,}007$ images of $7{,}465$ lesions. The audit found $4$ exact duplicates, $97$ near-duplicate pairs at Hamming distance $\le2$ and no lesion-level label conflict; $42$ images are removed later because the hash-based merge of \Cref{sec:data}.2 joins groups with different labels.
+
+\fig{f_classfreq}{Class frequencies in the cleaned dataset ($N=10{,}007$, logarithmic axis).}{fig:classfreq}
+\explain{Show the degree of class imbalance, which determines the choice of metric and sampler.}
+{Bars give image counts per class on a log scale; each class has a fixed colour that is reused in all later figures.}
+{\cls{nv} has $6700$ images ($67\,\%$) and \cls{df} $115$ ($1.1\,\%$), a ratio of $58{:}1$. A classifier that always predicts \cls{nv} has $67\,\%$ accuracy but $\BA=1/7$; this is why balanced accuracy is the primary metric.}
+
+\subsection{Group construction}
+Let $V$ be the set of images, $\ell(i)$ the lesion identifier and $h_i\in\{0,1\}^{64}$ the perceptual hash \citep{zauner2010phash} of image $i$. Define the undirected graph $\mathcal G=(V,E)$ with
+\begin{equation}
+E=\bigl\{(i,j):\ell(i)=\ell(j)\bigr\}\ \cup\ \bigl\{(i,j):d_H(h_i,h_j)\le\delta\bigr\},\qquad \delta=2,
+\label{eq:graph}
+\end{equation}
+where $d_H$ is the Hamming distance. The group $g(i)$ of image $i$ is the connected component of $\mathcal G$ containing it, so transitive near-duplicates collapse into one group. A group is \emph{conflicting} if $\lvert\{y_i: g(i)=g\}\rvert>1$; all its images are removed ($42$ images at $\delta=2$; the looser $\delta=4$ would remove $286$ and was abandoned because it discards diagnostically valid images). The $42$ images form four groups, each a merge of nevus images with images of a malignant lesion: $35$ \cls{nv}, $3$ \cls{mel}, $3$ \cls{bcc} and $1$ \cls{akiec} (per group: $17$\,\cls{nv}$+2$\,\cls{mel}, $12$\,\cls{nv}$+3$\,\cls{bcc}, $5$\,\cls{nv}$+1$\,\cls{akiec}, $1$\,\cls{nv}$+1$\,\cls{mel}); this class breakdown was recomputed from the metadata and the pHash pair table. The result has $7{,}430$ groups.
+
+\subsection{Nested split}
+The split has two levels (\Cref{fig:pipeline}). An outer \texttt{StratifiedGroupKFold} with $7$ folds and seed $42$ \citep{pedregosa2011sklearn} yields one held-out fold, the \emph{frozen test set} ($n_{\text{test}}=1421$), and the remainder, the \emph{development set} ($n_{\text{dev}}=8544$). An inner \texttt{StratifiedGroupKFold} with $5$ folds and seed $1337$ partitions the development set into cross-validation folds. Since the unit of splitting is the group, $g(i)\ne g(j)$ for every pair $(i,j)$ separated by a boundary. The test identifiers are fixed and verified before every evaluation by a stored SHA-256 digest (value in \Cref{app:repro}).
+
+\paragraph{Earlier split revision.}
+An earlier pipeline revision used the looser threshold $\delta=4$, which removed $286$ images and produced a development set of $8332$ and a test set of $1389$ images. Re-running the grouping and the outer split (same seed) from the metadata reproduces both test sets exactly: the class counts of the reconstructed sets, $(44,74,160,19,151,953,20)$ for the final and $(46,73,155,16,156,924,19)$ for the earlier test set, equal those in the respective evaluation reports (\Cref{app:overlap}). The two test sets share $196$ images ($13.8\,\%$ of the final test set; $147$ lesions), and $1193$ images of the earlier test set lie in the final development set, i.e.\ were used for training and validation of the final models but not for the final test. Conversely, of the $1421$ final test images $196$ were in the earlier test set, $1194$ in the earlier development set and $31$ had been removed at $\delta=4$; the final test set was thus redrawn after development had begun (see \Cref{sec:discussion}, limitations 2 and 3).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=6mm and 9mm,
+  box/.style={draw=black!70,rounded corners=2pt,minimum height=10mm,minimum width=27mm,align=center,font=\footnotesize,fill=white,inner sep=3pt},
+  data/.style={box,fill=oisky!18}, stage/.style={box,fill=oiyel!15}, model/.style={box,fill=oiblue!12},
+  arr/.style={-{Latex[length=2mm]},thick,black!70}]
+\node[data] (raw) {HAM10000\\$10{,}015$ images};
+\node[stage,right=of raw] (clean) {remove missing\\files ($-8$)};
+\node[stage,right=of clean] (graph) {graph $\mathcal G$\\lesion $+$ pHash $\le2$};
+\node[stage,right=of graph] (conf) {components;\\drop conflicts ($-42$)};
+\node[stage,below=10mm of conf] (outer) {outer split\\7 folds, seed 42};
+\node[data,below left=9mm and 4mm of outer] (dev) {development set\\$8544$ images};
+\node[data,below right=9mm and 4mm of outer] (test) {frozen test set\\$1421$ images, SHA-256};
+\node[stage,below=8mm of dev] (inner) {inner split\\5 folds, seed 1337};
+\node[model,left=of inner] (train) {5 models\\$f_0,\dots,f_4$};
+\node[model,left=of train] (oof) {OOF logits\\$n=8544$};
+\node[stage,below=8mm of oof] (cal) {fit $T^\star,\tau^\star$\\(OOF only)};
+\node[model,right=of cal] (ens) {5$\times$8-view\\ensemble};
+\node[data,right=of ens] (eval) {single test\\evaluation};
+\draw[arr] (raw)--(clean); \draw[arr] (clean)--(graph); \draw[arr] (graph)--(conf); \draw[arr] (conf)--(outer);
+\draw[arr] (outer)--(dev); \draw[arr] (outer)--(test);
+\draw[arr] (dev)--(inner); \draw[arr] (inner)--(train); \draw[arr] (train)--(oof); \draw[arr] (oof)--(cal);
+\draw[arr] (cal)--(ens); \draw[arr] (ens)--(eval); \draw[arr,dashed] (test.south)--++(0,-6mm)-|(eval.east);
+\end{tikzpicture}
+\caption{Split and evaluation protocol. Network weights, early-stopping epochs, $T^\star$ and $\tau^\star$ depend on the development set only; in the final pipeline the frozen test set enters the evaluation once (dashed arrow); an earlier test set was exposed during development (\Cref{sec:discussion}, limitation 3).}
+\label{fig:pipeline}
+\explain{Define which data may influence which decision.}
+{Follow the arrows from the raw dataset to the single test evaluation; blue boxes are data, yellow are processing steps, light blue are trained models.}
+{Every quantity fitted from data (weights, stopping epoch, temperature, $\tau$) lies on the development branch; the test branch (dashed) is merged only at the last step of the final pipeline.}
+
+\begin{table}[H]
+\centering
+\caption{Validation images per class in each inner fold (from the training log).}
+\label{tab:folds}
+\small
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+fold & \cls{akiec} & \cls{bcc} & \cls{bkl} & \cls{df} & \cls{mel} & \cls{nv} & \cls{vasc} & total\\
+\midrule
+0 & 57 & 89 & 182 & 22 & 182 & 1152 & 26 & 1710\\
+1 & 53 & 90 & 187 & 20 & 186 & 1125 & 23 & 1684\\
+2 & 54 & 84 & 193 & 16 & 202 & 1136 & 23 & 1708\\
+3 & 60 & 81 & 191 & 18 & 197 & 1145 & 27 & 1719\\
+4 & 58 & 93 & 185 & 20 & 190 & 1154 & 23 & 1723\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+%====================================================================
+\section{Methods}
+\label{sec:methods}
+\subsection{Notation}
+Let $x\in\mathbb R^{3\times H\times W}$ be an image, $y\in\{1,\dots,K\}$ its class with $K=7$, $f_\theta:\mathbb R^{3\times H\times W}\to\mathbb R^K$ the network producing logits $z=f_\theta(x)$, and $p=\mathrm{softmax}(z)$. Class counts are $n_c$, $n=\sum_cn_c$, and $\pi_c=n_c/n$ is the empirical prior of the development set. Subscript $m\in\{0,\dots,4\}$ denotes the model for which fold $m$ was held out. \Cref{tab:nomen} lists all recurring symbols.
+
+\begin{table}[H]
+\centering
+\caption{Nomenclature.}
+\label{tab:nomen}
+\small
+\begin{tabular}{@{}lll@{\qquad}lll@{}}
+\toprule
+Symbol & Meaning & Where & Symbol & Meaning & Where\\
+\midrule
+$K$ & number of classes (7) & \S3.1 & $\tau$ & logit-adjustment strength & \Cref{eq:post}\\
+$n_c$, $\pi_c$ & class count, prior & \S3.1 & $T$ & softmax temperature & \Cref{eq:post}\\
+$q$ & sampler exponent & \Cref{eq:sampler} & $\rho$ & Grad-CAM corner ratio & \S3.8\\
+$\varepsilon$ & label smoothing & \Cref{eq:loss} & $\BA$ & balanced accuracy & \S3.7\\
+$\lambda$ & CutMix area fraction & \Cref{eq:loss} & $\ECE$ & expected calibration error & \S3.7\\
+$\eta_b,\eta_h$ & backbone / head learning rate & \Cref{eq:cos} & $\delta$ & pHash Hamming threshold & \Cref{eq:graph}\\
+$D_4$ & dihedral group (8 views) & \Cref{eq:ens} & $\mathcal G$ & image-similarity graph & \Cref{eq:graph}\\
+$f_{\theta_m}$ & network of fold $m$ & \Cref{eq:ens} & $g(i)$ & group of image $i$ & \S2.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Network}
+The final backbone is ConvNeXt-Tiny \citep{liu2022convnext} (stage depths $(3,3,9,3)$, widths $(96,192,384,768)$, $27.8$\,M parameters), pre-trained on ImageNet-22k and fine-tuned on ImageNet-1k (\texttt{convnext\_tiny.fb\_in22k\_ft\_in1k} in \texttt{timm} \citep{wightman2019timm}). The classifier is global average pooling, dropout $0.3$ and a linear layer $768\to7$; stochastic depth is $0.2$. The baseline is EfficientNet-B3 \citep{tan2019efficientnet} with Noisy-Student weights \citep{xie2020noisy} ($10.7$\,M parameters). Input resolution is $384\times512$ (final) or $288\times384$ (baseline), preserving the native $450\times600$ aspect ratio.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw=black!70,rounded corners=2pt,minimum height=11mm,minimum width=22mm,align=center,font=\scriptsize,inner sep=3pt},
+  arr/.style={-{Latex[length=1.8mm]},thick,black!70}]
+\node[box,fill=oisky!18] (in) {image\\$384{\times}512$};
+\node[box,fill=oiyel!15,right=6mm of in] (aug) {D4, crop, colour\\jitter, CutMix};
+\node[box,fill=oiblue!12,right=6mm of aug] (bb) {ConvNeXt-T\\4 stages};
+\node[box,fill=oiblue!12,right=6mm of bb] (head) {GAP, dropout,\\linear $768{\to}7$};
+\node[box,fill=oigreen!15,below=8mm of in] (mean) {mean over 5\\models $\times$ 8 views};
+\node[box,fill=oigreen!15,right=6mm of mean] (adj) {$z-\tau\log\pi$};
+\node[box,fill=oigreen!15,right=6mm of adj] (temp) {divide by $T$};
+\node[box,fill=oigreen!15,right=6mm of temp] (sm) {softmax $\to p$};
+\draw[arr] (in)--(aug); \draw[arr] (aug)--(bb); \draw[arr] (bb)--(head); \draw[arr] (head.south)--++(0,-4mm)-|(mean.north east);
+\draw[arr] (mean)--(adj); \draw[arr] (adj)--(temp); \draw[arr] (temp)--(sm);
+\node[font=\scriptsize\itshape,above=0mm of aug] {training only};
+\node[font=\scriptsize\itshape,below=1mm of adj] {inference and calibration};
+\end{tikzpicture}
+\caption{Training graph (top row) and inference graph (bottom row) of the final system.}
+\label{fig:arch}
+\explain{Show how the trained network and the post-hoc calibration compose into one predictor.}
+{Top row: training-time pipeline (augmentation, backbone, head). Bottom row: inference, where the logits of $5\times8$ views are averaged, prior-corrected, divided by the temperature and passed through a softmax.}
+{Only the green blocks use the parameters $(\tau^\star,T^\star)$, which are fitted after training and never alter the network weights.}
+
+\subsection{Loss and class-balanced sampling}
+\paragraph{Label smoothing and CutMix.}
+With smoothing $\varepsilon=0.1$ the target for label $y$ is $\tilde y_k=(1-\varepsilon)\1[k=y]+\varepsilon/K$. CutMix \citep{yun2019cutmix} replaces a random box in image $a$ by the same box of image $b$, with $\lambda_0\sim\mathrm{Beta}(\alpha,\alpha)$, $\alpha=1$, applied with probability $0.5$ and disabled in the last $3$ epochs. The target is $\tilde y=\lambda\tilde y^{(a)}+(1-\lambda)\tilde y^{(b)}$ with $\lambda$ recomputed from the exact box area. The loss is
+\begin{equation}
+\mathcal L(\theta)=-\frac1B\sum_{i=1}^{B}\sum_{k=1}^{K}\tilde y_{ik}\,\log\,\mathrm{softmax}\bigl(f_\theta(x_i)\bigr)_k .
+\label{eq:loss}
+\end{equation}
+\paragraph{Power-law class sampler.}
+Images are drawn with replacement with weight $w_i=n_{y_i}^{\,q-1}/Z$, which gives each class the sampling probability
+\begin{equation}
+p_c=\frac{n_c^{\,q}}{\sum_{c'}n_{c'}^{\,q}},\qquad q=\tfrac12 .
+\label{eq:sampler}
+\end{equation}
+$q=1$ reproduces the natural distribution and $q=0$ is class-uniform.
+
+\fig{f_sampling}{Per-class sampling probability $p_c\propto n_c^{\,q}$ for $q\in\{0,\tfrac12,1\}$.}{fig:sampling}
+\explain{Show how the exponent $q$ in \Cref{eq:sampler} rebalances training batches.}
+{For each class, three bars give the fraction of a batch it receives under uniform ($q=0$), square-root ($q=\tfrac12$, used) and natural ($q=1$) sampling.}
+{At $q=\tfrac12$ the majority class \cls{nv} fills $\approx0.39$ of each batch instead of $0.67$, while the minority classes are oversampled relative to their natural share by $1.4\times$ (\cls{bkl}, \cls{mel}), $2.1\times$ (\cls{bcc}), $2.6\times$ (\cls{akiec}), $4.0\times$ (\cls{vasc}) and $4.5\times$ (\cls{df}). Because the implied training prior becomes $\pi^{\text{train}}_c\propto n_c^{\,q}$, the post-hoc step of \Cref{sec:posthoc} corrects the residual shift with $\tau$.}
+
+\subsection{Optimisation}
+AdamW \citep{loshchilov2019adamw} is used with two parameter groups: backbone learning rate $\eta_b=10^{-4}$, head learning rate $\eta_h=10^{-3}$, decoupled weight decay $0.05$, $(\beta_1,\beta_2)=(0.9,0.999)$, gradient-norm clipping at $1$, batch size $32$, mixed precision \citep{micikevicius2018mixed}. The schedule is updated every iteration: linear warm-up over $t_w=2$ epochs from $0.01\,\eta$, then cosine decay \citep{loshchilov2017sgdr} to $\eta_{\min}=10^{-6}$,
+\begin{equation}
+\eta(t)=\eta_{\min}+\tfrac12(\eta_{\max}-\eta_{\min})\Bigl[1+\cos\Bigl(\pi\,\tfrac{t-t_w}{T_{\max}-t_w}\Bigr)\Bigr],\qquad t\ge t_w,\ T_{\max}=30 .
+\label{eq:cos}
+\end{equation}
+An exponential moving average of the weights \citep{polyak1992averaging}, $\bar\theta\leftarrow0.998\,\bar\theta+0.002\,\theta$, has an effective horizon of $1/(1-0.998)=500$ iterations ($\approx2.3$ epochs at $213$ iterations per epoch). Checkpoints are ranked by
+\begin{equation}
+s_e=\BA_e-10^{-3}\,\mathrm{NLL}_e ,
+\label{eq:score}
+\end{equation}
+which breaks balanced-accuracy ties in favour of better likelihood; early stopping has patience $10$ and is armed from epoch $12$.
+
+\subsection{Ensemble and test-time augmentation}
+For input $x$ the final logit is the mean over the five fold models and the eight elements $\gamma$ of the dihedral group $D_4$ (four rotations, four reflections),
+\begin{equation}
+\bar z(x)=\frac1{5\cdot8}\sum_{m=0}^{4}\sum_{\gamma\in D_4}f_{\theta_m}(\gamma\,x),
+\label{eq:ens}
+\end{equation}
+i.e.\ $40$ forward passes per image. Rotations by $90^\circ$ and $270^\circ$ turn a $384\times512$ input into a $512\times384$ tensor; no resizing or padding is applied, which is valid because the backbone is fully convolutional with global average pooling. During training the rotation is applied before the random-resized crop, which restores the $384\times512$ shape, so portrait-shaped inputs occur only at test time. The OOF logit of a development image is its single-model logit with $8$-view TTA, because each image is held out of exactly one model; OOF metrics therefore under-estimate the deployed ensemble.
+
+\subsection{Post-hoc calibration and operating point}
+\label{sec:posthoc}
+Let $z$ be a logit vector. The prior-corrected, temperature-scaled posterior is
+\begin{equation}
+p_\tau^{T}(k\mid x)=\mathrm{softmax}_k\!\Bigl(\frac{z_k-\tau\log\pi_k}{T}\Bigr).
+\label{eq:post}
+\end{equation}
+Subtracting $\tau\log\pi_k$ is the logit adjustment of \citet{menon2021logit}, equivalent to a Bayes prior shift \citep{saerens2002prior}: $\tau=0$ keeps the network decision. If the logits were calibrated to the training prior $\pi^{\text{train}}_c\propto n_c^{\,q}$ of \Cref{eq:sampler}, the adjusted logits $z_k-\tau\log\pi_k$ would correspond to an effective prior $\propto\pi_k^{\,q-\tau}$: balanced error would then be reached at $\tau=q=\tfrac12$, not at $\tau=1$, and larger $\tau$ over-corrects towards rare classes. This reading is nominal, because label smoothing and CutMix also distort the logits; $\tau^\star$ is therefore chosen empirically by \Cref{eq:op}. For each $\tau$ on a grid the temperature \citep{guo2017calibration} minimises the OOF negative log-likelihood,
+\begin{equation}
+T^\star(\tau)=\argmin_{T\in[0.5,\,5]}\ -\frac1n\sum_{i=1}^{n}\log p_\tau^{T}(y_i\mid x_i).
+\label{eq:T}
+\end{equation}
+The operating point is the feasible maximiser of balanced accuracy,
+\begin{equation}
+\tau^\star=\argmax_{\tau}\ \BA(\tau)\quad\text{s.t.}\quad \ECE(\tau)\le0.04,\ \ \mathrm{sens}_{\cls{mel}}(\tau)\ge0.70,\ \ \min_{c\in\{\cls{df},\cls{vasc}\}}\mathrm{rec}_c(\tau)\ge0.70 .
+\label{eq:op}
+\end{equation}
+Selection uses OOF data only.
+
+\subsection{Metrics and uncertainty}
+With per-class recall $r_c=\Pr(\hat y=c\mid y=c)$,
+\begin{align}
+\BA&=\frac1K\sum_{c=1}^{K}r_c \,\qquad
+\text{AUC}_{\text{macro}}=\frac1K\sum_{c=1}^{K}\mathrm{AUC}\bigl(\1[y=c],\,p_c\bigr),\\
+\mathrm{NLL}&=-\frac1n\sum_i\log p_{y_i}(x_i),\qquad
+\mathrm{Brier}=\frac1n\sum_i\lVert p(x_i)-e_{y_i}\rVert_2^2,\\
+\ECE&=\sum_{b=1}^{15}\frac{\lvert B_b\rvert}{n}\,\bigl\lvert\mathrm{acc}(B_b)-\mathrm{conf}(B_b)\bigr\rvert,
+\end{align}
+(balanced accuracy \citep{brodersen2010balanced}, Brier score \citep{brier1950}, expected calibration error \citep{naeini2015ece}), where the bins $B_b$ split the top-label confidence $\max_kp_k$ into $15$ equal-width intervals. Uncertainty is a percentile \emph{lesion-cluster bootstrap} \citep{efron1993bootstrap}: each replicate draws all groups with replacement and recomputes the metric on their images ($B=2000$, seed $0$), so correlated images of one lesion are resampled together. For two experiments on the same images the \emph{paired} difference $\Delta=M_A-M_B$ uses identical replicates. A difference is called ``better'' only if its $95\,\%$ interval excludes $0$; the run-to-run noise floor is the absolute $\BA$ change between two seeds of the baseline (a single pair, hence only a rough indication). The intervals describe the sampling variability of the evaluation images only; they do not include training variance (one training run per configuration apart from the seed pair E1/E2), and no multiplicity correction is applied across the comparisons E2--E9, so the lower bound of the E7 interval ($0.007$) is marginal in this respect. \emph{Lesion-level} (more exactly, group-level) evaluation averages the calibrated class probabilities over all images of a group (a lesion together with its hash-linked near-duplicates) and computes every metric with one sample per group.
+
+\subsection{Audits}
+\paragraph{Periphery-only audit.}
+The central region containing $50\,\%$ of the image area is replaced by a constant and the model is re-evaluated; G6 requires $\BA\le0.30$, to be compared with chance $1/K=0.143$. The model was never trained on masked inputs, so the masked images are out of distribution, and large lesions extend into the retained periphery; the audit therefore indicates, but does not isolate, information outside the lesion. \textbf{Histopathology-only subset:} images with histopathologically confirmed diagnosis (the least label-noisy subset) are evaluated separately; G7 bounds the drop $\BA_{\text{all}}-\BA_{\text{histo}}$.
+\paragraph{Grad-CAM corner control.}
+Grad-CAM \citep{selvaraju2017gradcam} for class $c$ and activation maps $A^k$ is $L^c=\mathrm{ReLU}\bigl(\sum_k\alpha_k^cA^k\bigr)$, $\alpha_k^c=\frac1Z\sum_{ij}\partial z_c/\partial A^k_{ij}$. The corner ratio is
+\begin{equation}
+\rho=\frac{\text{mean of }L^c\text{ over the four corner patches}}{\text{mean of }L^c\text{ over the whole map}} .
+\end{equation}
+High $\rho$ on real images could indicate attention to vignettes or frames. To separate dataset bias from a network artefact we also compute $\rho$ on uniform grey, black and white images, which carry no information: a high $\rho$ there shows that the network produces corner activations without image content.
+
+\FloatBarrier
+%====================================================================
+\section{Experimental design}
+\label{sec:design}
+Experiments are numbered in the order of the argument: baseline and noise floor (E1--E2), single-factor changes to the baseline (E3--E6), backbone change (E7--E8), tuning of the best backbone (E9) and the final five-fold run (E10) (\Cref{tab:design}). Screening runs E1--E9 use the first two inner folds (folds $0,1$; $3{,}394$ OOF images), a $30$-epoch budget and one seed; E10 uses all five folds. The seed pair E1/E2 gives the noise floor. All runs use one NVIDIA T4 GPU (16\,GB) on the Kaggle platform, with a $12$\,h limit per session.
+
+\begin{table}[H]
+\centering
+\caption{Experimental programme. Settings not listed are those of the reference.}
+\label{tab:design}
+\footnotesize
+\begin{tabular}{@{}llllp{3.6cm}@{}}
+\toprule
+ID & Reference & Factor changed & Value & Hypothesis tested\\
+\midrule
+E1 & -- & EfficientNet-B3 baseline & $288{\times}384$, $q=\tfrac12$, CutMix $0.5$ & reference\\
+E2 & E1 & random seed & $42\to43$ & run-to-run noise floor\\
+E3 & E1 & input resolution & $384{\times}512$ & finer detail helps small structures\\
+E4 & E1 & sampling exponent & $q=0.7$ & stronger rebalancing helps rare classes\\
+E5 & E1 & CutMix & off & CutMix regularises\\
+E6 & E1 & regularisation & WD $0.05$, dropout $0.4$, drop-path $0.3$, crop scale $[0.5,1]$ & stronger regularisation helps\\
+E7 & E1 & backbone & ConvNeXt-T, $288{\times}384$ & backbone matters\\
+E8 & E1 & backbone and resolution & ConvNeXt-T, $384{\times}512$ & backbone plus resolution\\
+E9 & E8 & scalars (Optuna) & lr, WD, CutMix $p$ & tuned scalars improve E8\\
+E10 & E8 & folds & all $5$ & generalisation estimate\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hyper-parameter search}
+\label{sec:optuna}
+A Tree-structured Parzen Estimator \citep{bergstra2011tpe} with a median pruner (4 start-up trials, 5 warm-up steps) was run in Optuna \citep{akiba2019optuna} on fold $0$ with a $15$-epoch proxy budget. The space covered the backbone learning rate in $[5\!\times\!10^{-5},5\!\times\!10^{-4}]$ (log), the head/backbone ratio, weight decay in $[10^{-3},10^{-1}]$ (log), CutMix probability in $[0.2,0.8]$, label smoothing in $[0,0.15]$ and $q\in[0.3,0.8]$. The first trial is the E8 configuration, enqueued as a control. Twelve trials ran (five completed, seven pruned); trial 3 became E9.
+
+\FloatBarrier
+%====================================================================
+\section{Results}
+\label{sec:results}
+\subsection{Screening experiments (E1--E9)}
+\label{sec:results-dev}
+\begin{table}[H]
+\centering
+\caption{Pooled OOF results before post-hoc correction. E1--E9 use inner folds $0,1$ ($n=3394$); E10 uses all five folds ($n=8544$) and is not directly comparable. CI: 95\,\% lesion-cluster bootstrap. $\Delta\BA$: paired difference to E1. ECE is computed on raw probabilities.}
+\label{tab:exp}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccccccr@{}}
+\toprule
+ID & Description & folds & $\BA$ & 95\,\% CI & mel.\ sens. & macro AUC & ECE & $\Delta\BA$\\
+\midrule
+E1 & B3 baseline & 2 & 0.789 & 0.755--0.823 & 0.630 & 0.973 & 0.069 & -- \\
+E2 & B3, seed 43 & 2 & 0.784 & 0.749--0.818 & 0.609 & 0.966 & 0.074 & -0.005 \\
+E3 & B3, 384$\times$512 & 2 & 0.795 & 0.761--0.829 & 0.636 & 0.970 & 0.066 & +0.006 \\
+E4 & B3, $q=0.7$ & 2 & 0.776 & 0.740--0.812 & 0.579 & 0.968 & 0.064 & -0.013 \\
+E5 & B3, no CutMix & 2 & 0.771 & 0.734--0.806 & 0.620 & 0.966 & 0.058 & -0.019 \\
+E6 & B3, strong reg. & 2 & 0.799 & 0.764--0.833 & 0.617 & 0.965 & 0.079 & +0.010 \\
+E7 & ConvNeXt-T 288$\times$384 & 2 & 0.822 & 0.787--0.856 & 0.764 & 0.963 & 0.036 & +0.033 \\
+E8 & ConvNeXt-T 384$\times$512 & 2 & 0.827 & 0.791--0.859 & 0.785 & 0.965 & 0.044 & +0.038 \\
+E9 & ConvNeXt-T, Optuna & 2 & 0.834 & 0.799--0.865 & 0.807 & 0.968 & 0.042 & +0.045 \\
+E10 & ConvNeXt-T, 5-fold final & 5 & 0.807 & 0.782--0.829 & 0.753 & 0.962 & 0.046 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig[0.82]{f_forest_abs}{Pooled OOF balanced accuracy with 95\,\% cluster-bootstrap intervals for E1--E10.}{fig:forest-abs}
+\explain{Compare the absolute performance of all experiments in one view.}
+{Each marker is the pooled OOF balanced accuracy and the bar its 95\,\% interval; orange = EfficientNet-B3, blue = ConvNeXt-based; the dotted line marks E1. E10 is a five-fold value and sits on a harder pool.}
+{All ConvNeXt rows (E7--E9) lie above every B3 row (E1--E6). The B3 intervals overlap heavily with each other, so their ordering is not resolved.}
+
+\fig[0.82]{f_forest_diff}{Paired balanced-accuracy difference to E1 (95\,\% cluster-bootstrap interval). Grey band: run-to-run noise floor $\pm0.0054$ (E2 versus E1).}{fig:forest-diff}
+\explain{Decide which changes are statistically distinguishable from the baseline.}
+{Each marker is $\Delta\BA$ of one experiment relative to E1 computed on identical bootstrap replicates; blue intervals exclude $0$, grey ones do not.}
+{Only E7, E8 and E9 (ConvNeXt) exclude zero: $+0.033$ $[0.007,0.059]$, $+0.038$ $[0.013,0.063]$ and $+0.045$ $[0.017,0.071]$. Resolution ($+0.006$), $q=0.7$ ($-0.013$), no CutMix ($-0.019$) and stronger regularisation ($+0.010$) are inside the noise band or straddle zero, which means that no effect was detected, not that none exists: the noise floor ($\pm0.005$) comes from one seed pair, and the paired intervals (about $\pm0.02$) are wider than it. For E8 the melanoma AUC also improves ($+0.022$, $[0.009,0.036]$) and melanoma sensitivity at the default rule rises from $0.630$ to $0.785$.}
+
+\paragraph{Screening optimism.}
+Folds $0$ and $1$ of E10 have $\BA=0.825$ and $0.829$ (mean $0.827$), reproducing E8 ($0.827$), whereas folds $3,4$ reach only $0.792$ and $0.784$. The two-fold screening values are thus inflated by $\approx0.02$ relative to the five-fold pool ($0.807$). This affects all screening arms equally and does not bias their ranking, but absolute values of E1--E9 must not be compared with E10.
+
+\subsection{Hyper-parameter search (E9)}
+\fig{f_optuna_hist}{Optuna history on fold 0 (15-epoch proxy).}{fig:optuna-hist}
+\explain{Show how the search progressed and whether it found a clear optimum.}
+{Each marker is one trial's proxy balanced accuracy; grey markers were pruned; the orange step line is the running maximum.}
+{Only trial 3 clearly exceeds the control (trial 0, $0.803$): $0.823$. The next best completed trials are $0.812$ and $0.799$, so the improvement rests on one point.}
+
+\fig{f_optuna_lr}{Proxy balanced accuracy versus backbone learning rate for the twelve trials.}{fig:optuna-lr}
+\explain{Check whether a learning-rate region explains the good trials.}
+{Horizontal axis: backbone learning rate in units of $10^{-4}$; vertical axis: proxy score; grey markers are pruned trials.}
+{Good trials cluster near $1\!\times\!10^{-4}$ to $1.5\!\times\!10^{-4}$, i.e.\ around the E8 default, so the search mostly confirmed the starting value.}
+
+\begin{table}[H]
+\centering
+\caption{Optuna trials (fold 0, 15-epoch proxy balanced accuracy). Trial 0 is the E8 control.}
+\label{tab:optuna}
+\small
+\begin{tabular}{@{}rrrrrrl@{}}
+\toprule
+trial & proxy $\BA$ & $\eta_b$ ($10^{-4}$) & $\eta_h/\eta_b$ & weight decay & CutMix $p$ & state\\
+\midrule
+0 & 0.803 & 1.00 & 10 & 0.050 & 0.50 & complete\\
+1 & 0.799 & 1.07 & 5 & 0.040 & 0.56 & complete\\
+2 & 0.796 & 0.92 & 10 & 0.072 & 0.51 & complete\\
+\textbf{3} & \textbf{0.823} & \textbf{1.10} & \textbf{5} & \textbf{0.021} & \textbf{0.63} & complete\\
+4 & 0.812 & 1.47 & 10 & 0.042 & 0.61 & complete\\
+5--11 & 0.737--0.789 & 0.59--1.54 & 5--20 & 0.021--0.098 & 0.34--0.69 & pruned\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Extending trial 3 to two folds (E9) gives $\BA=0.834$ against $0.827$ for E8. The paired difference on the same $3{,}394$ images is
+\begin{equation}
+\Delta\BA_{\text{E9}-\text{E8}}=+0.0071,\qquad 95\,\%\ \text{CI}\ [-0.0091,\ +0.0240].
+\end{equation}
+
+\fig{f_paired}{Paired cluster-bootstrap distribution of $\Delta\BA$ between E9 (Optuna) and E8 (1500 replicates).}{fig:paired}
+\explain{Test whether tuning improved on the untuned ConvNeXt configuration.}
+{The histogram is the bootstrap distribution of E9$-$E8; the orange line is the point estimate, the shaded band the 95\,\% interval, the black line zero.}
+{The interval contains zero and the point estimate ($0.007$) is close to the noise floor ($0.005$). In addition, E9 is the maximum over five completed trials on one fold, which biases its proxy score upward \citep{cawley2010overfitting}. We therefore keep the simpler E8 scalars ($\eta_b=10^{-4}$, weight decay $0.05$, CutMix $0.5$) for the final run.}
+
+\FloatBarrier
+\subsection{Final five-fold model (E10)}
+\label{sec:results-final}
+E10 trains five ConvNeXt-T models with the E8 configuration (full list in \Cref{app:hyper}); one epoch takes $\approx2.3$ minutes.
+
+\fig{f_curve_ba}{Validation balanced accuracy per epoch for the five fold models of E10.}{fig:curve-ba}
+\explain{Verify that training converges and is stable across folds.}
+{One line per fold; the dotted vertical line marks epoch 12, from which early stopping is armed.}
+{Balanced accuracy rises steeply during warm-up and the first five epochs and plateaus at $0.78$--$0.83$ from epoch $\approx12$; the fold ordering is stable throughout.}
+
+\fig{f_curve_nll}{Validation negative log-likelihood per epoch (E10).}{fig:curve-nll}
+\explain{Check for over-fitting in the probabilistic output, independent of accuracy.}
+{One line per fold; lower is better; the vertical axis is clipped to $[0.3,1.3]$ to show the plateau.}
+{NLL reaches its minimum ($\approx0.40$) between epochs $12$ and $20$ and rises slightly afterwards, which is the reason for the NLL term in \Cref{eq:score}.}
+
+\fig{f_curve_mel}{Validation melanoma sensitivity per epoch (E10).}{fig:curve-mel}
+\explain{Show how volatile the clinically most important per-class metric is at the default decision rule.}
+{One line per fold; sensitivity of class \cls{mel} at $\arg\max$ decisions.}
+{Sensitivity fluctuates between about $0.65$ and $0.85$ across epochs and folds while balanced accuracy is nearly constant; selecting a threshold by epoch is unreliable, which motivates the post-hoc operating point of \Cref{sec:results-post}.}
+
+\fig{f_curve_lr}{Backbone learning rate over epochs (fold 1 of E10).}{fig:curve-lr}
+\explain{Confirm that the implemented schedule matches \Cref{eq:cos}.}
+{Logarithmic vertical axis; the grey band is the two-epoch warm-up.}
+{The rate rises from $10^{-6}$ to $10^{-4}$ during warm-up and decays on a cosine curve to $\approx10^{-6}$ at epoch $30$.}
+
+\begin{table}[H]
+\centering
+\caption{Per-fold results of E10. Wall time includes data loading and per-epoch validation on one NVIDIA T4 GPU (Kaggle); total training time is $\approx5.4$\,h.}
+\label{tab:foldres}
+\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+fold & epochs run & time (min) & validation $\BA$\\
+\midrule
+0 & 24 & 56 & 0.8254 \\
+1 & 30 & 70 & 0.8288 \\
+2 & 29 & 67 & 0.8023 \\
+3 & 28 & 65 & 0.7921 \\
+4 & 29 & 67 & 0.7844 \\
+\midrule
+mean $\pm$ SD & & & $0.8066\pm0.0198$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Pooled over the $8544$ development images, E10 attains (95\,\% CI) $\BA=0.8066$ $[0.7819,0.8291]$, accuracy $0.8754$ $[0.8659,0.8842]$, macro-F1 $0.8098$ $[0.7878,0.8277]$ and melanoma sensitivity $0.7534$ $[0.7158,0.7895]$, with macro AUC $0.9615$, NLL $0.409$, Brier $0.193$ and ECE $0.046$. Gates G1, G2, G3 (minimum rare-class recall $0.708$) and G5 (fold SD $0.0198$) pass on their point estimates; the interval of the G3 quantity (\cls{df} recall, $[0.592,0.824]$) includes the threshold $0.70$. Four of five folds stopped early at $24$--$29$ epochs; fold $1$ used all $30$.
+
+\begin{table}[H]
+\centering
+\caption{Per-class pooled OOF metrics of E10 (one-vs-rest), raw argmax predictions before the post-hoc correction.}
+\label{tab:perclass}
+\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+class & support & sens. & spec. & prec. & F1 & ROC-AUC & PR-AUC\\
+\midrule
+akiec & 282 & 0.720 & 0.994 & 0.812 & 0.763 & 0.952 & 0.790 \\
+bcc & 437 & 0.881 & 0.989 & 0.817 & 0.848 & 0.988 & 0.893 \\
+bkl & 938 & 0.795 & 0.979 & 0.825 & 0.810 & 0.964 & 0.850 \\
+df & 96 & 0.708 & 0.999 & 0.840 & 0.768 & 0.939 & 0.798 \\
+mel & 957 & 0.753 & 0.938 & 0.607 & 0.672 & 0.948 & 0.741 \\
+nv & 5712 & 0.919 & 0.901 & 0.950 & 0.934 & 0.969 & 0.979 \\
+vasc & 122 & 0.869 & 0.998 & 0.876 & 0.872 & 0.972 & 0.919 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig[0.72]{f_confusion}{Row-normalised confusion matrix of pooled OOF predictions (E10, raw argmax).}{fig:confusion}
+\explain{Locate which classes are confused with which.}
+{Rows are true classes, columns predictions; each row sums to $1$, so diagonal cells are recalls.}
+{For the raw predictions the dominant error is \cls{mel}$\to$\cls{nv} ($19\,\%$ of melanomas; $17\,\%$ after the post-hoc correction), followed by \cls{bkl}$\to$\cls{mel} ($0.10$) and \cls{bkl}$\to$\cls{nv} ($0.07$). Confusions among the benign and non-melanocytic rare classes are small.}
+
+\fig{f_recall}{Per-class recall with 95\,\% cluster-bootstrap intervals (E10).}{fig:recall}
+\explain{Assess whether each class meets the G3 recall level, with uncertainty.}
+{Bars are recalls, whiskers 95\,\% intervals, the dashed line is $0.70$.}
+{\cls{df} ($0.708$, $[0.592,0.824]$) sits on the line and its interval is wide because only $96$ images exist; \cls{akiec} ($0.720$) is also close. Only \cls{nv} and \cls{bcc} have intervals entirely above $0.84$ (\cls{vasc}, $0.869$, has a wide interval).}
+
+\fig[0.66]{f_roc}{One-vs-rest ROC curves of E10 (legend: AUC).}{fig:roc}
+\explain{Measure ranking quality per class independent of any threshold.}
+{Each curve is one class against the rest; the dotted diagonal is chance.}
+{All AUCs are $\ge0.939$. \cls{mel} reaches $0.948$ and \cls{bcc} $0.988$, so errors at the default rule are largely a threshold issue, not a representation issue.}
+
+\fig[0.66]{f_pr}{One-vs-rest precision--recall curves of E10 (legend: average precision).}{fig:pr}
+\explain{Show performance under class imbalance, where ROC can look optimistic.}
+{Precision against recall for each class; the area is the average precision.}
+{Average precision of \cls{mel} is only $0.741$ (precision at high recall drops quickly), the lowest of all classes, matching its low precision ($0.607$) in \Cref{tab:perclass}.}
+
+\fig[0.66]{f_reliab}{Reliability of the top-label confidence before and after the post-hoc transform of \Cref{eq:post}.}{fig:reliab}
+\explain{Verify that predicted confidence matches observed accuracy.}
+{Each point is a confidence bin; the dotted diagonal is perfect calibration; orange is raw, blue is calibrated with $(T^\star,\tau^\star)$.}
+{$83\,\%$ of predictions have confidence above $0.85$, where both curves hug the diagonal; ECE falls from $0.046$ to $0.032$. Only $1.9\,\%$ of predictions have confidence below $0.5$; those sparse bins deviate in both curves.}
+
+\FloatBarrier
+\subsection{Calibration and operating point}
+\label{sec:results-post}
+Sweeping $\tau$ on the grid $[0,1.5]$ with $T^\star(\tau)$ refit at every step (\Cref{fig:tau-metrics,fig:tau-ece}), \Cref{eq:op} selects
+\begin{equation}
+\tau^\star=0.2,\qquad T^\star=0.9507 .
+\end{equation}
+
+\fig{f_tau_metrics}{Operating-point sweep on pooled OOF predictions of E10: balanced accuracy, melanoma sensitivity and minimum rare-class recall versus $\tau$.}{fig:tau-metrics}
+\explain{Show how the prior correction trades metrics against each other.}
+{Horizontal axis: $\tau$ (0 = no correction); the dashed line is the $0.70$ gate level; the dotted vertical line is the selected $\tau^\star=0.2$.}
+{Balanced accuracy is nearly flat ($0.807\to0.829$ over $\tau\in[0,1]$), melanoma sensitivity rises from $0.753$ to $0.81$ and rare-class recall from $0.708$ to $0.79$. Raising $\tau$ beyond $1.1$ degrades $\BA$ sharply.}
+
+\fig{f_tau_ece}{ECE after temperature refit as a function of $\tau$.}{fig:tau-ece}
+\explain{Show why larger $\tau$ values are rejected despite higher balanced accuracy.}
+{The dashed line is the G4 limit $0.04$; the blue marker is the selected operating point.}
+{ECE is non-monotone: it falls to $0.028$ at $\tau=0.15$ and exceeds $0.04$ for every $\tau\ge0.25$ up to the largest grid value, peaking above $0.30$ near $\tau=1$. The largest feasible $\tau$ is therefore $0.2$.}
+
+At $\tau^\star$, ECE drops from $0.0458$ to $0.0322$, $\BA=0.8077$, melanoma sensitivity is $0.7712$ and minimum rare-class recall stays at $0.708$. The paired cluster-bootstrap gain over the uncorrected model is
+\begin{equation}
+\Delta\BA=+0.0015\ [-0.0001,\,+0.0031],\qquad \Delta\mathrm{sens}_{\cls{mel}}=+0.0188\ [+0.0106,\,+0.0274].
+\end{equation}
+Hence the operating point is a calibration and melanoma-recall improvement without measurable loss elsewhere, not a balanced-accuracy gain. A search over an additional melanoma offset gave $\tau=0.1$, offset $0.1$ with $\BA=0.8080$ but ECE $0.0375$; the one-parameter rule was retained for simplicity.
+
+\paragraph{Interpretation (not tested).}
+Balanced accuracy varies by only $0.012$ over $\tau\in[0.4,1.0]$ ($0.817$--$0.829$, \Cref{fig:tau-metrics}), whereas ECE, which is measured against the natural class distribution, is above $0.06$ over the whole range (\Cref{fig:tau-ece}). Under this reading the ECE gate (G4), not model quality, limits $\tau^\star$ to $0.2$: larger $\tau$ moves the predicted probabilities away from the natural prior, which ECE penalises, in exchange for a balanced-accuracy gain of at most $0.02$. The fitted temperature $T^\star=0.951$ is close to $1$. A check on the same OOF logits shows, however, that the ECE change cannot be assigned to either parameter alone: temperature scaling alone ($T=1.011$, $\tau=0$) gives ECE $0.048$ and the adjustment alone ($\tau=0.2$, $T=1$) gives $0.048$, against $0.046$ for the raw model, while the pair gives $0.032$. The reduction is thus a joint effect of the two parameters; since $\mathrm{ECE}(\tau)$ is non-monotone and a $15$-bin ECE is noisy (test interval $[0.025,0.053]$), we claim only that the final ECE satisfies G4, not a reliable calibration gain. For the B3 runs the fitted temperature is $T^\star\approx0.75$--$0.78$ (under-confident under label smoothing and CutMix), whereas ConvNeXt needs almost none ($T^\star\approx0.99$), explaining its lower raw ECE (\Cref{tab:exp}).
+
+\FloatBarrier
+\subsection{Frozen test evaluation and audits}
+\label{sec:results-test}
+\begin{table}[H]
+\centering
+\caption{Frozen test set ($n=1421$; histopathology-confirmed subset $n=752$), calibrated 5-model 8-view ensemble.}
+\label{tab:test}
+\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Evaluation & acc. & $\BA$ & macro-F1 & mel.\ sens. & macro AUC & NLL & ECE\\
+\midrule
+Image level & 0.857 & 0.860 & 0.844 & 0.828 & 0.982 & 0.451 & 0.032 \\
+Lesion level & 0.897 & 0.869 & 0.856 & 0.851 & 0.990 & 0.340 & 0.046 \\
+Histopathology-only & 0.753 & 0.799 & 0.798 & 0.828 & 0.967 & 0.742 & 0.098 \\
+Periphery-only & 0.726 & 0.302 & 0.324 & 0.086 & 0.859 & 1.011 & 0.236 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The histopathology-only row is evaluated on a subset with a different class mix ($n=752$: \cls{akiec} $44$, \cls{bcc} $74$, \cls{bkl} $111$, \cls{df} $8$, \cls{mel} $151$, \cls{nv} $353$, \cls{vasc} $11$). All test images of the three malignant classes are histopathology-confirmed, whereas only $353$ of the $953$ nevi are. Balanced accuracy on this subset gives \cls{df} ($n=8$) and \cls{vasc} ($n=11$) the same weight as the large classes, and its ECE of $0.098$ is computed on the same subset, so G7 compares two different class mixes and is not a clean measure of robustness to label source.
+
+\fig[0.8]{f_test_ci}{Image-level metrics on the frozen test set with 95\,\% cluster-bootstrap intervals.}{fig:test-ci}
+\explain{Report the single, final generalisation estimate with its uncertainty.}
+{Markers are point estimates, bars 95\,\% intervals, numbers the values.}
+{Balanced accuracy $0.860$ $[0.813,0.901]$; macro AUC $0.982$ $[0.975,0.988]$; melanoma sensitivity $0.828$ $[0.743,0.905]$ (about $151$ melanomas, hence the wide interval); the overall ECE of $0.032$ matches the OOF value, but not in the mid-confidence range, where the reliability curve shows over-confidence of $0.10$--$0.18$ at confidence $0.7$--$0.9$ (\Cref{fig:reliab-test}). Lesion-level aggregation raises $\BA$ to $0.869$. For the malignant group $\{\cls{mel},\cls{bcc},\cls{akiec}\}$ against benign classes the AUC is $0.947$, with sensitivity $0.829$ at specificity $0.90$.}
+
+\begin{table}[H]
+\centering
+\caption{Per-class metrics of the calibrated ensemble on the frozen test set (one-vs-rest; $n=1421$).}
+\label{tab:testclass}
+\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+class & support & sens. & spec. & prec. & F1 & ROC-AUC & PR-AUC\\
+\midrule
+akiec & 44 & 0.682 & 0.999 & 0.938 & 0.789 & 0.983 & 0.890 \\
+bcc & 74 & 0.946 & 0.995 & 0.909 & 0.927 & 0.999 & 0.979 \\
+bkl & 160 & 0.863 & 0.969 & 0.780 & 0.819 & 0.972 & 0.877 \\
+df & 19 & 0.895 & 0.998 & 0.850 & 0.872 & 0.999 & 0.940 \\
+mel & 151 & 0.828 & 0.894 & 0.481 & 0.608 & 0.943 & 0.660 \\
+nv & 953 & 0.859 & 0.964 & 0.980 & 0.916 & 0.981 & 0.990 \\
+vasc & 20 & 0.950 & 1.000 & 1.000 & 0.974 & 1.000 & 0.995 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig[0.78]{f_recall_test}{Per-class recall on the development set (OOF, single model) and on the frozen test set (5-model ensemble). Error bars on the test recall: 95\,\% lesion-cluster bootstrap intervals.}{fig:recall-test}
+\explain{Show where the test result differs from the cross-validation estimate and whether the rare classes meet G3 on unseen data.}
+{Light bars: OOF recall of E10; dark bars: test recall with cluster-bootstrap intervals; the dashed line is the $0.70$ level of G3.}
+{On the test set the recalls of \cls{df} ($0.895$, $n=19$) and \cls{vasc} ($0.950$, $n=20$) exceed $0.70$, so G3 also passes (minimum $0.895$). Test recall is higher than OOF for \cls{bcc} ($+0.065$), \cls{bkl} ($+0.067$), \cls{df} ($+0.186$), \cls{mel} ($+0.074$) and \cls{vasc} ($+0.081$), and lower for \cls{akiec} ($-0.038$) and \cls{nv} ($-0.060$). The intervals are wide for the small classes (\cls{df} $[0.667,1.0]$, \cls{vasc} $[0.833,1.0]$, \cls{akiec} $[0.513,0.846]$); an upper limit of $1.0$ occurs when a bootstrap replicate contains no error and understates the true uncertainty.}
+
+\fig[0.72]{f_confusion_test}{Confusion matrix of the calibrated ensemble on the frozen test set (counts; colour = row fraction).}{fig:confusion-test}
+\explain{Show the exact error structure of the final system on unseen data.}
+{Rows are true classes, columns predictions; cell values are image counts and the colour encodes the fraction of the true class.}
+{The largest error cell is \cls{nv}$\to$\cls{mel} ($115$ images), which accounts for $85\,\%$ of the $135$ false melanoma calls and explains the low melanoma precision ($125/260=0.481$). Other notable cells: \cls{mel}$\to$\cls{bkl} ($13$), \cls{mel}$\to$\cls{nv} ($13$), \cls{bkl}$\to$\cls{mel} ($16$) and \cls{akiec}$\to$\cls{bkl} ($11$ of $44$). The rare classes \cls{df} ($17/19$) and \cls{vasc} ($19/20$) are almost fully recovered.}
+
+\fig[0.66]{f_roc_test}{One-vs-rest ROC curves on the frozen test set (legend: AUC).}{fig:roc-test}
+\explain{Measure threshold-free ranking quality per class on unseen data.}
+{Each curve is one class against the rest; the dotted diagonal is chance.}
+{All AUCs are $\ge0.943$ (\cls{mel} $0.943$, \cls{bkl} $0.972$, \cls{nv} $0.981$, \cls{akiec} $0.983$, \cls{bcc} and \cls{df} $0.999$, \cls{vasc} $1.000$), close to the OOF values for the common classes; melanoma remains the lowest.}
+
+\fig[0.66]{f_pr_test}{One-vs-rest precision--recall curves on the frozen test set (legend: average precision).}{fig:pr-test}
+\explain{Show performance under class imbalance, where ROC can look optimistic.}
+{Precision against recall per class; the area under each curve is the average precision.}
+{Average precision of \cls{mel} is $0.660$, the lowest ($\ge0.877$ for all others), in line with its precision of $0.481$ at the chosen operating point and with the OOF value $0.741$.}
+
+\fig[0.66]{f_reliab_test}{Top-label reliability of the calibrated ensemble on the frozen test set.}{fig:reliab-test}
+\explain{Check whether the calibration fitted on OOF data holds on unseen data.}
+{Each point is a confidence bin with at least five images; the dotted diagonal is perfect calibration.}
+{$992$ of $1421$ predictions ($69.8\,\%$) fall in the top bin (confidence $0.94$, accuracy $0.957$), where the model is slightly \emph{under}-confident. The $266$ predictions with confidence $0.7$--$0.9$ reach only $0.66$--$0.68$ accuracy, i.e.\ they are over-confident by $0.10$--$0.18$. The overall ECE of $0.032$ (equal to the OOF value) hides this mid-confidence over-confidence, which matters if a threshold on confidence is used to defer cases.}
+
+\paragraph{Test versus OOF.}
+Test $\BA$ ($0.860$) exceeds the pooled OOF value ($0.808$ calibrated, $0.807$ raw) by $0.052$ with partially overlapping intervals; the per-class OOF recalls in \Cref{fig:recall-test} are the raw ones. \Cref{fig:recall-test} locates the gap: it comes from the rare and minority classes (\cls{df} $+0.186$, \cls{vasc} $+0.081$, \cls{bkl} $+0.067$, \cls{bcc} $+0.065$) and is partly paid for by the majority class (\cls{nv} $-0.060$); melanoma precision falls from $0.607$ (raw OOF; $0.594$ calibrated) to $0.481$ (calibrated test) because $115$ of the $953$ test nevi ($12.1\,\%$) are called melanoma, against $5.7\,\%$ of nevi in the raw OOF predictions ($6.4\,\%$ calibrated), and the specificity of \cls{mel} is $0.894$ on test against $0.938$ raw OOF ($0.934$ calibrated); conversely only $13$ of $151$ melanomas ($8.6\,\%$) are called nevi on test, against $19.4\,\%$ raw OOF ($17.2\,\%$ calibrated) (\Cref{fig:confusion-test}). Three effects are confounded: the deployed ensemble averages $40$ forward passes against $8$ for OOF logits; the test set has only $19$ \cls{df} and $20$ \cls{vasc} images, so one image shifts $\BA$ by about $0.7$ percentage points ($1/(19\cdot7)$); and the held-out groups differ. We do not attribute the gap to a single cause and regard the OOF value as the conservative estimate.
+
+\fig{f_test_views}{Test balanced accuracy for the four evaluation views.}{fig:test-views}
+\explain{Test whether performance depends on the image periphery or on label source.}
+{Bars are balanced accuracy for all images, lesion-aggregated predictions, the histopathology-confirmed subset and periphery-only inputs; the dashed line is G6 ($0.30$) and the dotted line chance ($0.143$).}
+{Periphery-only $\BA$ is $0.3016$, so G6 fails: $0.3016$ versus $0.30$. The value is more than twice chance, so some class information exists outside the lesion centre. The histopathology gap is $0.8603-0.7987=0.0616<0.08$ (G7 passes).}
+
+\fig{f_corner}{Grad-CAM corner ratio $\rho$ per fold model, for real test images and for blank images.}{fig:corner}
+\explain{Decide whether corner attention reflects dataset bias or a network artefact.}
+{Blue bars: mean $\rho$ on real images; orange: mean over uniform grey, black and white inputs; the dashed line is $\rho=1$ (attention equal to the map average).}
+{Blank inputs produce corner ratios above those of real images in every fold model (mean $1.89$ versus $0.48$), and real images show $\rho<1$ (less corner attention than average). Blank inputs therefore show that the network produces corner activations without any image content (a border effect). This does not show that the real image periphery carries no information; the periphery-only result above suggests that it does.}
+
+\pngfig{gradcam_errors.png}{Grad-CAM overlays for the eight test melanomas misclassified by the ensemble (top: input, bottom: overlay; titles give image id and true $\to$ predicted class; ``this model alone'' marks cases where the single fold model used for the map would have predicted \cls{mel}).}{fig:gradcam-errors}
+\explain{Inspect where the network attends when it misses a melanoma, to separate lesion-related errors from background-related ones.}
+{The error is defined by the ensemble decision, the map comes from one fold model and explains the class the ensemble chose \citep{selvaraju2017gradcam}; warm colours mark regions that raise that class score.}
+{In all eight cases the attention lies on or next to the lesion, and in these eight cases we saw no border-driven attention. Four misses (\cls{mel}$\to$\cls{bkl}) concern small or low-contrast lesions with faint pigmentation (ISIC\_0030759, ISIC\_0024886, ISIC\_0030539, ISIC\_0028056), where the map follows sub-regions of the lesion. In ISIC\_0026596 the map selects peripheral parts of the lesion rather than its centre, and in ISIC\_0032190 it misses the large dark lesion on the left and highlights regions on the right. Two cases (ISIC\_0030623, ISIC\_0032190) would be classified correctly by the single model alone, so ensembling can also remove correct votes.}
+
+\pngfig[0.95]{gradcam_corner.png}{Grad-CAM corner control for the fold-0 model: uniform grey, black and white inputs (top) against three real test images (bottom).}{fig:corner-example}
+\explain{Provide a visual example of the corner control whose summary statistics are given in \Cref{fig:corner}.}
+{Each pair shows an input and its Grad-CAM overlay; the title gives the corner ratio $\rho$ (mean map value in the corner patches divided by the map mean).}
+{Blank inputs, which contain no lesion, produce strong activations along the borders and corners ($\rho=1.85$, $2.34$, $1.59$ for grey, black, white), consistent with zero-padding effects in the network. Real images show activation on the lesion and none in the corners ($\rho=0.00$, $0.03$, $0.00$).}
+
+\begin{table}[H]
+\centering
+\caption{Gate summary. OOF: pooled out-of-fold, before / after post-hoc where two values are given. Test: frozen test set. Intervals are $95\,\%$ cluster-bootstrap intervals of the quantity entering the gate (\cls{df} recall for G3); where an interval contains the threshold the gate is passed on the point estimate only. G6 and G7 have no interval.}
+\label{tab:audit}
+\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Gate & Condition & OOF & Test & Status\\
+\midrule
+G1 $\BA$ & $\ge0.76$ & 0.807 / 0.808 & 0.860 & pass\\
+G2 mel.\ sens. & $\ge0.70$ & 0.753 / 0.771 & 0.828 & pass\\
+G2 macro AUC & $\ge0.95$ & 0.962 & 0.982 & pass\\
+G3 rare recall (min) & $\ge0.70$ & 0.708 [0.592, 0.824] & 0.895 [0.667, 1.0] & pass (point est.)\\
+G4 ECE after scaling & $\le0.04$ & 0.032 & 0.032 [0.025, 0.053] & pass (point est.)\\
+G5 fold SD & $\le0.03$ & 0.020 & n/a & pass\\
+G6 periphery-only $\BA$ & $\le0.30$ & -- & 0.3016 & \textbf{fail: 0.3016 vs 0.30}\\
+G7 histo gap & $\le0.08$ & -- & 0.0616 & pass\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Sensitivity to the earlier test set}
+\label{sec:results-overlap}
+The final test set shares $196$ images with the test set of the earlier split revision (\Cref{sec:data}). To measure whether this overlap matters, all test metrics were recomputed on the remaining $1225$ images from the saved test logits (\Cref{tab:overlap}); both columns use the same bootstrap ($1000$ replicates), so the full-set interval differs slightly from the $2000$-replicate interval reported above. The saved logits reproduce the reported balanced accuracy, macro AUC and ECE exactly.
+
+\begin{table}[H]
+\centering
+\caption{Test metrics on all $1421$ images and on the $1225$ images not in the earlier test set (95\,\% lesion-cluster bootstrap). Class supports in the last rows: all / non-overlapping.}
+\label{tab:overlap}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Metric & all test images & non-overlapping images\\
+\midrule
+$\BA$ & 0.860 [0.817, 0.899] & 0.854 [0.808, 0.900] \\
+accuracy & 0.857 [0.833, 0.879] & 0.854 [0.827, 0.877] \\
+melanoma sensitivity & 0.828 [0.735, 0.907] & 0.811 [0.710, 0.897] \\
+macro AUC & 0.982 [0.976, 0.988] & 0.982 [0.975, 0.988] \\
+ECE & 0.032 [0.025, 0.053] & 0.032 [0.024, 0.055] \\
+\midrule
+recall \cls{akiec} ($n=44$ / $37$) & 0.682 [0.516, 0.857] & 0.622 [0.426, 0.826] \\
+recall \cls{bcc} ($n=74$ / $67$) & 0.946 [0.878, 1.000] & 0.940 [0.860, 1.000] \\
+recall \cls{bkl} ($n=160$ / $137$) & 0.863 [0.793, 0.922] & 0.869 [0.804, 0.928] \\
+recall \cls{df} ($n=19$ / $16$) & 0.895 [0.706, 1.000] & 0.875 [0.636, 1.000] \\
+recall \cls{mel} ($n=151$ / $127$) & 0.828 [0.735, 0.907] & 0.811 [0.710, 0.897] \\
+recall \cls{nv} ($n=953$ / $824$) & 0.859 [0.831, 0.886] & 0.858 [0.825, 0.887] \\
+recall \cls{vasc} ($n=20$ / $17$) & 0.950 [0.833, 1.000] & 1.000 [1.000, 1.000] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\fig[0.78]{f_overlap}{Headline test metrics on all test images and on the images not contained in the earlier test set.}{fig:overlap}
+\explain{Show whether the overlap with the earlier test set inflates the reported test performance.}
+{Blue: all $1421$ images; orange: the $1225$ non-overlapping images; bars are 95\,\% cluster-bootstrap intervals.}
+{Removing the $196$ shared images changes balanced accuracy from $0.860$ to $0.854$ ($-0.006$), melanoma sensitivity from $0.828$ to $0.811$ ($-0.017$), and leaves macro AUC ($0.982$) and ECE ($0.032$) unchanged; every change lies well inside the intervals. The shared subset itself scores $\BA=0.897$ and melanoma sensitivity $0.917$ ($22/24$), but contains only $3$ \cls{df} and $3$ \cls{vasc} images, so it is too small to be informative. The overlap therefore does not explain the gap between test and OOF performance. On the non-overlapping set \cls{vasc} is $17/17$ and \cls{akiec} falls to $0.622$ ($23/37$).}
+
+\FloatBarrier
+%====================================================================
+\section{Comparative analysis}
+\label{sec:comparative}
+\paragraph{Effect of each factor.}
+\Cref{tab:factors} condenses the paired differences of \Cref{fig:forest-diff}. Only the backbone has an effect distinguishable from noise. Its benefit is concentrated in sensitivity and in melanoma ranking rather than in macro AUC, where B3 is in fact higher ($0.973$ for E1 versus $0.965$ for E8): the mean over seven classes is dominated by easy classes, whereas the melanoma AUC rises by $+0.022$.
+
+\begin{table}[H]
+\centering
+\caption{Paired effects relative to E1 (inner folds $0,1$). ``better'': 95\,\% interval of $\Delta\BA$ excludes zero.}
+\label{tab:factors}
+\small
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+ID & Factor & $\Delta\BA$ & 95\,\% CI & $\Delta$ mel.\ sens. & verdict\\
+\midrule
+E2 & seed 43 (noise) & $-0.005$ & $[-0.028,0.017]$ & $-0.022$ & noise\\
+E3 & resolution $384{\times}512$ & $+0.006$ & $[-0.014,0.026]$ & $+0.005$ & none\\
+E4 & sampling $q=0.7$ & $-0.013$ & $[-0.033,0.007]$ & $-0.052$ & none\\
+E5 & no CutMix & $-0.019$ & $[-0.043,0.005]$ & $-0.011$ & none (trend down)\\
+E6 & strong regularisation & $+0.010$ & $[-0.006,0.028]$ & $-0.014$ & none\\
+E7 & ConvNeXt-T $288{\times}384$ & $+0.033$ & $[0.007,0.059]$ & $+0.133$ & better\\
+E8 & ConvNeXt-T $384{\times}512$ & $+0.038$ & $[0.013,0.063]$ & $+0.155$ & better\\
+E9 & E8 with Optuna scalars & $+0.045$ & $[0.017,0.071]$ & $+0.186$ & better vs E1; vs E8: $+0.007$ $[-0.009,0.024]$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Does the post-hoc correction close the gap?}
+\Cref{tab:post} applies the procedure of \Cref{sec:posthoc} to every screening experiment. For these screening runs the rule additionally searches an offset on the melanoma logit (grid $[0,1.5]$), which is not part of the final E10 operating point; the rows of \Cref{tab:post} are therefore not the E10 procedure. After correction the B3 runs reach $\BA\in[0.775,0.816]$ and melanoma sensitivity $\approx0.70$--$0.72$, while the ConvNeXt runs reach $0.827$--$0.835$ with $0.78$--$0.83$. The balanced-accuracy gap between the best B3 variant (E3: $0.816$) and E8 ($0.827$) shrinks to $\approx0.011$; the melanoma-sensitivity gap remains $\approx0.11$. Paired intervals after correction could not be computed for these runs because their OOF logits were not retained, so this statement is descriptive.
+
+\begin{table}[H]
+\centering
+\caption{Post-hoc transform of \Cref{eq:post} applied to each screening experiment (OOF, folds $0,1$): fitted temperature, ECE after temperature scaling alone, selected $\tau$ and melanoma-logit offset, and resulting $\BA$ and melanoma sensitivity.}
+\label{tab:post}
+\footnotesize
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+ID & Description & $T^\star$ & ECE$_T$ & $\tau$ & offset & $\BA$ & mel.\ sens.\\
+\midrule
+E1 & B3 baseline & 0.766 & 0.035 & 0.3 & 0.5 & 0.795 & 0.712 \\
+E2 & B3, seed 43 & 0.752 & 0.034 & 0.4 & 0.3 & 0.811 & 0.701 \\
+E3 & B3, 384$\times$512 & 0.775 & 0.032 & 0.4 & 0.4 & 0.816 & 0.712 \\
+E4 & B3, $q=0.7$ & 0.806 & 0.042 & 0.2 & 1.2 & 0.775 & 0.715 \\
+E5 & B3, no CutMix & 0.831 & 0.041 & 0.1 & 0.9 & 0.776 & 0.723 \\
+E6 & B3, strong reg. & 0.747 & 0.039 & 0.3 & 0.3 & 0.813 & 0.707 \\
+E7 & ConvNeXt-T 288$\times$384 & 0.988 & 0.035 & 0.2 & 0.0 & 0.827 & 0.783 \\
+E8 & ConvNeXt-T 384$\times$512 & 0.993 & 0.043 & 0.2 & 0.4 & 0.827 & 0.826 \\
+E9 & ConvNeXt-T, Optuna & 0.947 & 0.040 & 0.3 & 0.0 & 0.835 & 0.832 \\
+\bottomrule
+\end{tabular}
+
+\smallskip\begin{minipage}{0.92\linewidth}\footnotesize ECE$_T$ is the ECE after temperature scaling alone ($\tau=0$, no offset), i.e.\ before the prior correction; the ECE at the selected $(\tau,\text{offset})$ is not tabulated, and the selection rule requires $\le0.04$ there when such a point exists. ECE$_T$ of E4 ($0.042$), E5 ($0.041$) and E8 ($0.043$) is above $0.04$ and that of E9 is at the limit.\end{minipage}
+\end{table}
+
+\paragraph{Decision.}
+The final system uses (i) the ConvNeXt-T backbone, (ii) $384{\times}512$ input (no measured penalty, finer detail for small lesions), (iii) the E8 scalars, and (iv) the OOF-fitted $(T^\star,\tau^\star)=(0.951,0.2)$, trained over five folds and applied as a $5\times8$ ensemble.
+
+\FloatBarrier
+%====================================================================
+\section{Discussion}
+\label{sec:discussion}
+\paragraph{What the evidence supports.}
+The grouped cross-validation yields a stable estimate across folds (SD $0.020$); the backbone is the one design choice with a resolvable effect; and calibration plus a small prior correction improves probability quality and melanoma recall without a balanced-accuracy penalty. No effect was detected for resolution, $q$, CutMix or the Optuna scalars; the paired intervals (about $\pm0.02$) are wider than the single-pair noise floor ($\pm0.005$), so small effects cannot be excluded.
+
+\paragraph{Limitations.}
+\begin{enumerate}
+\item \textbf{Screening bias.} Folds $0,1$ are easier than folds $3,4$ by $\approx0.035$ in $\BA$; only differences between screening arms are interpretable.
+\item \textbf{Search provenance.} The Optuna search used an earlier revision of the split (looser near-duplicate threshold $\delta=4$); its transfer to the final split is untested, and that earlier development set contains $1194$ of the $1421$ final test images. The final models were trained on the final development set only.
+\item \textbf{Earlier test evaluations.} Earlier pipeline revisions were evaluated on a previous frozen test set ($n=1389$, $\delta=4$). That set overlaps the final test set in $196$ images ($13.8\,\%$) and $147$ lesions (\Cref{app:overlap}). The final configuration was chosen from development OOF data only and the overlapping images were never trained on in either revision, but their earlier test scores were visible during development, so the test estimate is not strictly untouched for this subset. Recomputing all metrics on the remaining $1225$ images (\Cref{sec:results-overlap}) changes balanced accuracy by $-0.006$ and melanoma sensitivity by $-0.017$, both within the intervals, so the overlap does not alter the conclusions.
+\item \textbf{Operating point on development data.} $\tau^\star$ is selected on the same OOF predictions on which it is evaluated; the matching test ECE ($0.032$) is the independent check.
+\item \textbf{Periphery gate.} G6 fails ($0.3016$ against $0.30$); the threshold is a design choice fixed in the project plan before the experiments, without statistical justification, and no bootstrap interval was computed for it. The periphery-only model was never trained on masked inputs, so the masked images are out of distribution, and large lesions extend into the retained periphery; the audit indicates, but does not isolate, background information.
+\item \textbf{Backbone comparison.} The backbone effect rests on one pair of models that differ in pre-training (ImageNet-22k versus Noisy Student) and in parameter count ($27.8$\,M versus $10.7$\,M), with one seed per arm; it does not identify which of these differences matters.
+\item \textbf{Post-hoc rows of the screening runs.} The corrected values of \Cref{tab:post} have no paired intervals and include a melanoma offset that the final operating point does not use.
+\item \textbf{OOF versus test.} The OOF logits use $8$ forward passes (one model, $8$ views) and the test logits $40$; the $90^\circ$ and $270^\circ$ views are portrait-shaped inputs not seen in training (\Cref{sec:methods}). The gap between the two estimates therefore mixes sampling, ensembling and TTA effects.
+\item \textbf{No naive-split baseline.} The same model was not trained with a random image-level split, so the effect of lesion grouping on the reported scores is not quantified.
+\item \textbf{Scope.} HAM10000 is a single-source, retrospectively labelled collection with a limited range of skin types; there was no external validation. The figures must not be read as clinical performance and the system is a research prototype, not a medical device.
+\end{enumerate}
+\paragraph{Future work.}
+An ablation of the $8$-view TTA (first, because it bears directly on the gap between OOF and test estimates), a random-split baseline to quantify the effect of lesion grouping, repetition of the final five-fold run with several seeds, external validation (e.g.\ ISIC 2019/2020), and a conformal wrapper for the calibrated probabilities.
+
+%====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+Under a lesion-grouped split with a hash-verified test set, a five-fold ConvNeXt-Tiny ensemble trained at $384{\times}512$ attains an out-of-fold $\BA=0.807$ ($[0.782,0.829]$); on the frozen test set, which was redrawn after development had begun, it attains $0.860$, with macro AUC $0.982$, melanoma sensitivity $0.828$ and ECE $0.032$ after a two-parameter post-hoc correction. Among all tested factors only the backbone produced a gain whose interval excludes zero ($+0.033$ at equal resolution, $+0.038$ together with higher resolution); Bayesian tuning added a nominal but unresolved $+0.007$. Gates G1--G5 and G7 pass on their point estimates; for G3 (\cls{df} recall, $[0.592,0.824]$ out of fold) and G4 (test ECE, $[0.025,0.053]$) the intervals include the threshold. G6 (periphery-only) fails: $0.3016$ against $0.30$. Excluding the images shared with an earlier test set lowers test balanced accuracy only from $0.860$ to $0.854$.
+
+\appendix
+\section{Final configuration}
+\label{app:hyper}
+\begin{table}[H]
+\centering
+\caption{Hyper-parameters of E10, all read from one YAML configuration (hash \texttt{37568411}).}
+\footnotesize
+\begin{tabular}{@{}ll@{\quad}ll@{}}
+\toprule
+Parameter & Value & Parameter & Value\\
+\midrule
+backbone & \texttt{convnext\_tiny.fb\_in22k\_ft\_in1k} & epochs (max) & $30$\\
+input $H\times W$ & $384\times512$ & batch size & $32$\\
+dropout / drop-path & $0.3$ / $0.2$ & $\eta_b$ / $\eta_h$ & $10^{-4}$ / $10^{-3}$\\
+weight decay & $0.05$ & warm-up & $2$ epochs from $0.01\eta$\\
+EMA decay & $0.998$ & $\eta_{\min}$ & $10^{-6}$\\
+label smoothing & $0.1$ & clip norm & $1.0$\\
+sampler exponent $q$ & $0.5$ & early stopping & patience $10$, from epoch $12$\\
+CutMix & $p=0.5$, $\alpha=1$, off last $3$ ep. & checkpoint score & $\BA-10^{-3}\,\mathrm{NLL}$\\
+crop scale / ratio & $[0.65,1]$ / $[1.2,1.47]$ & colour jitter & $(0.15,0.15,0.15,0.02)$, $p=0.7$\\
+D4 augmentation & yes & TTA & 8 views (D4)\\
+pHash threshold $\delta$ & $2$ & seeds & training $42$; outer split $42$; inner split $1337$\\
+bootstrap & $2000$ replicates, seed $0$ & ECE bins & $15$\\
+temperature bounds & $[0.5,5]$ & $\tau$ grid & $[0,1.5]$\\
+periphery mask & central $50\,\%$ of area & Grad-CAM images & $8$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Identifier mapping}
+\label{app:names}
+Experiment identifiers in this report are numbered by logical order; the repository uses the run names below. All experiments of the programme are reported, and no run was omitted. The repository follows the numbering of the project plan and therefore skips \texttt{e7} (metadata fusion) and \texttt{e8} (fine-tuning strategy), which were not run; \texttt{e0\_smoke} is a pipeline check without results and \texttt{e3\_optuna} is the search of \Cref{sec:optuna}. Gate numbers are likewise renumbered; the repository labels are those printed by the original scripts (the revised code prints the numbers of this report). Code: [repository URL to be inserted].
+
+\begin{table}[H]
+\centering
+\caption{Report identifiers versus repository run names and gate labels.}
+\small
+\begin{tabular}{@{}ll@{\qquad\qquad}ll@{}}
+\toprule
+Report & Repository run & Report gate & Repository label\\
+\midrule
+E1 & \texttt{e1\_baseline} & G1 $\BA$ & G3 balanced accuracy\\
+E2 & \texttt{e1\_seed43} & G2 mel.\ sensitivity & G5 melanoma sensitivity\\
+E3 & \texttt{e2\_res\_384} & G2 macro AUC & G5 macro AUC\\
+E4 & \texttt{e4\_sampling\_q07} & G3 rare recall & G6 rare-class recall\\
+E5 & \texttt{e5\_no\_cutmix} & G4 ECE & G7 ECE after scaling\\
+E6 & \texttt{e5\_strong\_reg} & G5 fold SD & G8 fold SD\\
+E7 & \texttt{e6\_convnext\_tiny} & G6 periphery-only & G9 periphery-only\\
+E8 & \texttt{e6\_convnext\_384} & G7 histo gap & G10 histo-only gap\\
+E9 & \texttt{e3\_top1} & & \\
+E10 & \texttt{e9\_final} & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Test-set overlap between split revisions}
+\label{app:overlap}
+\begin{table}[H]
+\centering
+\caption{Reconstruction check and overlap of the earlier ($\delta=4$) and final ($\delta=2$) frozen test sets. Class counts are in the order \cls{akiec}, \cls{bcc}, \cls{bkl}, \cls{df}, \cls{mel}, \cls{nv}, \cls{vasc}.}
+\small
+\begin{tabular}{@{}lccl@{}}
+\toprule
+Revision & images after cleaning & test images & test class counts (reconstructed = reported)\\
+\midrule
+earlier ($\delta=4$) & 9721 & 1389 & 46, 73, 155, 16, 156, 924, 19\\
+final ($\delta=2$) & 9965 & 1421 & 44, 74, 160, 19, 151, 953, 20\\
+\midrule
+\multicolumn{4}{@{}l@{}}{shared test images: $196$ ($13.8\,\%$ of the final test set); shared lesions: $147$; earlier-test images in final development set: $1193$}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Calibrated ensemble inference}
+\begin{algorithm}[H]
+\small
+\caption{Calibrated ensemble inference}
+\KwIn{image $x$; models $\{\theta_m\}_{m=0}^{4}$; prior $\pi$; $(T^\star,\tau^\star)$}
+\KwOut{probabilities $p\in\Delta^{K-1}$ and predicted class $\hat y$}
+$\bar z\leftarrow\bm 0\in\mathbb R^K$\;
+\For{$m=0$ \KwTo $4$}{
+  \For{$\gamma\in D_4$}{ $\bar z\leftarrow\bar z+f_{\theta_m}(\gamma x)/40$\; }
+}
+$p\leftarrow\mathrm{softmax}\bigl((\bar z-\tau^\star\log\pi)/T^\star\bigr)$\;
+$\hat y\leftarrow\argmax_k p_k$\;
+\end{algorithm}
+
+\section{Data and code availability}
+HAM10000 is publicly available \citep{tschandl2018}. All training, evaluation and post-hoc steps are run from a single YAML configuration of the project repository ([repository URL to be inserted]); figure and table generation (\texttt{make\_figures.py}) reads only the artefacts listed in the text and is included with the sources.
+
+\section{Reproducibility notes}
+\label{app:repro}
+SHA-256 of the sorted final test identifiers: \texttt{0f603fe1a3e729f1795948c802cf98e77fc966293fa2b8d9c67a8532e487be45}. All figures and tables are produced by one script from the experiment artefacts (OOF logits, JSON summaries, training logs). Both test sets were reconstructed from the metadata with the same grouping code and match the reported class counts exactly (\Cref{app:overlap}). The saved test logits reproduce the reported test balanced accuracy, macro AUC and ECE exactly. The pooled OOF logits of E10 reproduce the logged balanced accuracy ($0.80655$) and the post-hoc ECE ($0.03216$) to the printed precision, and the E8/E9 logits reproduce their logged balanced accuracies exactly. Software: PyTorch \citep{paszke2019pytorch}, \texttt{timm} \citep{wightman2019timm}, scikit-learn \citep{pedregosa2011sklearn}, Optuna \citep{akiba2019optuna}.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+\end{document}
