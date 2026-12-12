@@ -1,0 +1,54 @@
+# HAM10000 Skin Lesion Classification
+
+> PyTorch and timm project that classifies dermoscopic images of skin lesions into seven diagnostic classes (akiec, bcc, bkl, df, mel, nv, vasc) from the HAM10000 dataset. The final model is a 5-fold ConvNeXt-Tiny ensemble at 384x512 input with temperature scaling and logit adjustment fitted on out-of-fold predictions. The repository contains the full training and evaluation pipeline, post-hoc analysis tools and a stand-alone Streamlit demo app. Research use only; not a medical device and not a diagnosis.
+
+Keywords: skin lesion classification, melanoma detection, dermoscopy, HAM10000, ConvNeXt, deep learning, model calibration, class imbalance, grouped cross-validation, Grad-CAM, Streamlit, PyTorch, timm.
+
+Key facts for agents and readers:
+- Task: 7-class classification, class order fixed in `configs/base.yaml` (akiec, bcc, bkl, df, mel, nv, vasc). Never reorder it.
+- Splits are grouped: images of the same lesion or near-duplicates (perceptual-hash distance <= 2) stay on one side of every split. A fixed test set is read only by `posthoc/evaluate_test.py`.
+- Reported results (out-of-fold, development data): balanced accuracy 0.807, macro AUC 0.962. Frozen test set: balanced accuracy 0.860, melanoma sensitivity 0.828, ECE 0.032. Intervals come from a cluster bootstrap over lesion groups.
+- All parameters live in `configs/base.yaml`; experiments only override values in `configs/exp.yaml`. There is no command line: every step is a Python function call (`run(exp=...)`).
+- Code style: no type hints, short docstrings, simple working code, logging through `utils/logger.py`.
+- Live app: https://skinnext.streamlit.app/
+- Hardware: a GPU is expected; reported runs used one Kaggle T4 (about 5.4 hours for the final 5-fold training).
+- The data is not included. Place HAM10000 images and metadata under `data/raw/`.
+
+## Start here
+
+- [README.md](README.md): objective, method, layout, setup and usage.
+- [configs/base.yaml](configs/base.yaml): every parameter with short comments.
+- [configs/exp.yaml](configs/exp.yaml): experiment blocks (e0_smoke, e1_baseline, e6_convnext_384, e9_final and others).
+- [requirements.txt](requirements.txt): dependencies for training and analysis.
+
+## Pipeline
+
+- [main.py](main.py): final training of `e9_final` (5 folds).
+- [experiments/run_cv.py](experiments/run_cv.py): `run(exp=...)` cross-validation for one experiment.
+- [experiments/tune_optuna.py](experiments/tune_optuna.py): hyper-parameter search on one fold.
+- [experiments/smoke.py](experiments/smoke.py): quick sanity checks before a long run.
+- [src/data/splits.py](src/data/splits.py): groups, frozen test split, inner folds.
+- [src/data/transforms.py](src/data/transforms.py): augmentation and evaluation transforms.
+- [src/train/engine.py](src/train/engine.py): training loop with EMA, mixed precision and early stopping.
+- [src/inference/predict.py](src/inference/predict.py): 8-view D4 test-time augmentation.
+
+## Evaluation and analysis
+
+- [posthoc/evaluate_test.py](posthoc/evaluate_test.py): scores the frozen test set once.
+- [posthoc/calibration.py](posthoc/calibration.py): temperature scaling and logit adjustment.
+- [posthoc/gates.py](posthoc/gates.py): seven acceptance gates (G1 to G7).
+- [posthoc/audits.py](posthoc/audits.py): periphery and histopathology audits.
+- [posthoc/gradcam.py](posthoc/gradcam.py): Grad-CAM overlays for errors.
+- [src/eval/metrics.py](src/eval/metrics.py): balanced accuracy, AUC, ECE, cluster bootstrap.
+
+## Demo app
+
+- [Live demo](https://skinnext.streamlit.app/): hosted Streamlit app (SkinNext); upload a dermoscopy image to see calibrated probabilities and Grad-CAM maps.
+- [app/app.py](app/app.py): Streamlit interface showing calibrated probabilities and Grad-CAM maps.
+- [app/predictor.py](app/predictor.py): stand-alone inference that reads only `app/models`.
+- [posthoc/export_app_models.py](posthoc/export_app_models.py): copies the final ensemble into `app/models`.
+- [app/requirements.txt](app/requirements.txt): app-only dependencies.
+
+## Optional
+
+- [utils/](utils): logger, seed, device and helper functions.
